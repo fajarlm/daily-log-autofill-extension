@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KejarPKL AutoFill</title>
+  <style>
+    :root,
+    [data-kaf-theme="light"] {
+      color-scheme: light;
+      --kaf-bg-panel: #fffdf8;
+      --kaf-bg-header: #ffe600;
+      --kaf-header-text: #000000;
+      --kaf-bg-surface: #ffffff;
+      --kaf-border: #000000;
+      --kaf-border-width: 2px;
+      --kaf-text-main: #000000;
+      --kaf-text-muted: #262626;
+      --kaf-text-dim: #525252;
+      --kaf-primary: #ffe600;
+      --kaf-primary-hover: #fff066;
+      --kaf-primary-text: #000000;
+      --kaf-shadow-main: 4px 4px 0px #000000;
+      --kaf-shadow-btn: 3px 3px 0px #000000;
+      --kaf-shadow-btn-hover: 4px 4px 0px #000000;
+      --kaf-shadow-sm: 2px 2px 0px #000000;
+      --kaf-radius-md: 8px;
+      --kaf-radius-sm: 6px;
+    }
+
+    [data-kaf-theme="dark"] {
+      color-scheme: dark;
+      --kaf-bg-panel: #13141a;
+      --kaf-bg-header: #1f212a;
+      --kaf-header-text: #ffffff;
+      --kaf-bg-surface: #1b1d26;
+      --kaf-border: #000000;
+      --kaf-border-width: 2px;
+      --kaf-text-main: #f8fafc;
+      --kaf-text-muted: #e2e8f0;
+      --kaf-text-dim: #94a3b8;
+      --kaf-primary: #ffe600;
+      --kaf-primary-hover: #fff066;
+      --kaf-primary-text: #000000;
+      --kaf-shadow-main: 4px 4px 0px #000000;
+      --kaf-shadow-btn: 3px 3px 0px #000000;
+      --kaf-shadow-btn-hover: 4px 4px 0px #000000;
+      --kaf-shadow-sm: 2px 2px 0px #000000;
+      --kaf-radius-md: 8px;
+      --kaf-radius-sm: 6px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 330px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Plus Jakarta Sans", sans-serif;
+      background: var(--kaf-bg-panel);
+      color: var(--kaf-text-main);
+      padding: 16px;
+      overflow: hidden;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--kaf-bg-header);
+      color: var(--kaf-header-text);
+      border: var(--kaf-border-width) solid #000000;
+      border-radius: var(--kaf-radius-md);
+      box-shadow: var(--kaf-shadow-sm);
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo-icon {
+      width: 30px;
+      height: 30px;
+      background: #ffffff;
+      border: 2px solid #000000;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #000000;
+      font-weight: 900;
+      font-size: 16px;
+      box-shadow: 2px 2px 0px #000000;
+    }
+
+    .title-box {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      text-transform: uppercase;
+      color: var(--kaf-header-text);
+    }
+
+    .subtitle {
+      font-size: 10.5px;
+      font-weight: 700;
+      opacity: 0.85;
+    }
+
+    .theme-toggle-btn {
+      background: #ffffff;
+      border: 2px solid #000000;
+      color: #000000;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-weight: 800;
+      font-size: 13px;
+      box-shadow: 2px 2px 0px #000000;
+      transition: all 0.1s ease;
+    }
+
+    .theme-toggle-btn:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px #000000;
+      background: var(--kaf-primary);
+    }
+
+    .theme-toggle-btn:active {
+      transform: translate(1px, 1px);
+      box-shadow: 1px 1px 0px #000000;
+    }
+
+    .card {
+      background: var(--kaf-bg-surface);
+      border: var(--kaf-border-width) solid #000000;
+      border-radius: var(--kaf-radius-md);
+      padding: 12px 14px;
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--kaf-shadow-main);
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #000000;
+      background: var(--kaf-primary);
+      border: 2px solid #000000;
+      border-radius: 6px;
+      padding: 4px 9px;
+      width: fit-content;
+      box-shadow: 2px 2px 0px #000000;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #000000;
+    }
+
+    .feature-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 2px;
+    }
+
+    .feature-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--kaf-text-muted);
+      line-height: 1.4;
+      font-weight: 700;
+    }
+
+    .feature-icon {
+      color: var(--kaf-text-main);
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 11px 16px;
+      background: var(--kaf-primary);
+      color: var(--kaf-primary-text);
+      border: var(--kaf-border-width) solid #000000;
+      border-radius: var(--kaf-radius-md);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 900;
+      cursor: pointer;
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: var(--kaf-shadow-btn);
+      transition: all 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+
+    .btn:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: var(--kaf-shadow-btn-hover);
+      background: var(--kaf-primary-hover);
+    }
+
+    .btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 1px 1px 0px #000000;
+    }
+
+    .footer {
+      margin-top: 14px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--kaf-text-dim);
+      text-align: center;
+    }
+  </style>
+</head>
+<body data-kaf-theme="light">
+  <div class="header">
+    <div class="header-left">
+      <div class="logo-icon">K</div>
+      <div class="title-box">
+        <div class="title">KejarPKL Assistant</div>
+        <div class="subtitle">Unified Neo-Brutalism</div>
+      </div>
+    </div>
+    <button class="theme-toggle-btn" id="popup-theme-toggle" title="Ganti Tema (Neo-Light / Neo-Dark)">
+      <svg id="popup-theme-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <circle cx="12" cy="12" r="5"></circle>
+        <line x1="12" y1="1" x2="12" y2="3"></line>
+        <line x1="12" y1="21" x2="12" y2="23"></line>
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+        <line x1="1" y1="12" x2="3" y2="12"></line>
+        <line x1="21" y1="12" x2="23" y2="12"></line>
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+      </svg>
+    </button>
+  </div>
+
+  <div class="card">
+    <div class="status-badge">
+      <div class="status-dot"></div>
+      Ekstensi Siap Aktif
+    </div>
+    <div class="feature-list">
+      <div class="feature-item">
+        <svg class="feature-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+        <span><strong>Kegiatan Sama:</strong> Isi 1 kegiatan yang sama untuk rentang beberapa hari.</span>
+      </div>
+      <div class="feature-item">
+        <svg class="feature-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+        <span><strong>Rentang Multi-Hari:</strong> Input AI & Izin/Sakit beberapa hari sekaligus.</span>
+      </div>
+      <div class="feature-item">
+        <svg class="feature-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+        <span><strong>Auto-Submit DB:</strong> Bypass modal & tombol disabled otomatis.</span>
+      </div>
+    </div>
+  </div>
+
+  <button class="btn" id="open-kejar-btn">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+      <polyline points="15 3 21 3 21 9"></polyline>
+      <line x1="10" y1="14" x2="21" y2="3"></line>
+    </svg>
+    Buka Kejar.id
+  </button>
+
+  <div class="footer">
+    v1.3.1 &bull; Unified Neo-Brutalism Theme
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
