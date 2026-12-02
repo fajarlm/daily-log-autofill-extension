@@ -84,6 +84,289 @@
   let isRunning = false;
   let cancelRequested = false;
   let currentGeneratedPlan = []; // [{ element, row, dateFormatted, dateIso, activityText, originalText, status }]
+  let currentImportedPlan = []; // [{ dateIso, dateDisplay, activityText, status }]
+
+  // ==========================================================
+  // Universal Date Parser -> YYYY-MM-DD
+  // Mendukung: YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, DD MMM YYYY (ID/EN), Excel serial date, Date object
+  // ==========================================================
+  const MONTH_MAP = {
+    jan: 1, januari: 1, january: 1,
+    feb: 2, februari: 2, february: 2,
+    mar: 3, maret: 3, march: 3,
+    apr: 4, april: 4,
+    mei: 5, may: 5,
+    jun: 6, juni: 6, june: 6,
+    jul: 7, juli: 7, july: 7,
+    agu: 8, ags: 8, agustus: 8, aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9,
+    okt: 10, oktober: 10, oct: 10, october: 10,
+    nov: 11, november: 11,
+    des: 12, desember: 12, dec: 12, december: 12
+  };
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function formatIsoDate(y, m, d) {
+    const year = parseInt(y, 10);
+    const month = parseInt(m, 10);
+    const day = parseInt(d, 10);
+    if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const dt = new Date(year, month - 1, day);
+    if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) return null;
+    return `${year}-${pad2(month)}-${pad2(day)}`;
+  }
+
+  function parseFlexibleDateToIso(rawVal) {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+
+    if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+      return formatIsoDate(rawVal.getFullYear(), rawVal.getMonth() + 1, rawVal.getDate());
+    }
+
+    // Excel serial number (e.g. 46216)
+    if (typeof rawVal === 'number' || (typeof rawVal === 'string' && /^\d{5}(\.\d+)?$/.test(rawVal.trim()))) {
+      const serial = Number(rawVal);
+      if (serial >= 30000 && serial <= 80000) {
+        if (typeof XLSX !== 'undefined' && XLSX.SSF && XLSX.SSF.parse_date_code) {
+          const parsed = XLSX.SSF.parse_date_code(serial);
+          if (parsed && parsed.y && parsed.m && parsed.d) {
+            return formatIsoDate(parsed.y, parsed.m, parsed.d);
+          }
+        }
+        const utc = new Date(Math.round((serial - 25569) * 86400 * 1000));
+        return formatIsoDate(utc.getUTCFullYear(), utc.getUTCMonth() + 1, utc.getUTCDate());
+      }
+    }
+
+    let str = String(rawVal).trim();
+    if (!str) return null;
+
+    // Hapus nama hari di depan, misal "Senin, 13 Juli 2026" -> "13 Juli 2026"
+    str = str.replace(/^(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|mon|tue|wed|thu|fri|sat|sun)[,\s]+/i, '').trim();
+
+    // 1. YYYY-MM-DD atau YYYY/MM/DD
+    let m = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\s.*)?$/);
+    if (m) {
+      return formatIsoDate(m[1], m[2], m[3]);
+    }
+
+    // 2. DD/MM/YYYY atau DD-MM-YYYY atau DD.MM.YYYY (atau MM/DD/YYYY jika bagian kedua > 12)
+    m = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:\s.*)?$/);
+    if (m) {
+      let p1 = parseInt(m[1], 10);
+      let p2 = parseInt(m[2], 10);
+      let y = parseInt(m[3], 10);
+      if (y < 100) y += 2000;
+      if (p2 > 12 && p1 <= 12) {
+        return formatIsoDate(y, p1, p2);
+      }
+      return formatIsoDate(y, p2, p1);
+    }
+
+    // 3. DD MMM YYYY atau DD MMMM YYYY (misal "13 Juli 2026", "13-Jul-2026", "13 Jul 26")
+    m = str.match(/^(\d{1,2})[\s/-]+([a-zA-Z]+)[\s/-]+(\d{2,4})$/);
+    if (m) {
+      const day = parseInt(m[1], 10);
+      const monKey = m[2].toLowerCase();
+      const month = MONTH_MAP[monKey];
+      let year = parseInt(m[3], 10);
+      if (year < 100) year += 2000;
+      if (month) return formatIsoDate(year, month, day);
+    }
+
+    // 4. YYYYMMDD
+    m = str.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) {
+      return formatIsoDate(m[1], m[2], m[3]);
+    }
+
+    // 5. Fallback native Date parse
+    const fallback = new Date(str);
+    if (!isNaN(fallback.getTime())) {
+      return formatIsoDate(fallback.getFullYear(), fallback.getMonth() + 1, fallback.getDate());
+    }
+
+    return null;
+  }
+
+  // Parse file Excel (.xlsx/.xls) atau CSV menjadi daftar [{ dateIso, dateDisplay, activityText, status }]
+  async function parseSpreadsheetFile(file) {
+    if (typeof XLSX === 'undefined') {
+      throw new Error('Library pembaca Excel (SheetJS) belum termuat. Silakan reload ekstensi.');
+    }
+
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+    if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
+      throw new Error('File tidak memiliki sheet yang valid.');
+    }
+
+    // Urutkan sheet: prioritaskan sheet yang mengandung "jurnal" atau "kegiatan"
+    const orderedSheets = [...workbook.SheetNames].sort((a, b) => {
+      const aScore = /jurnal|kegiatan|log|aktivitas/i.test(a) ? 0 : 1;
+      const bScore = /jurnal|kegiatan|log|aktivitas/i.test(b) ? 0 : 1;
+      return aScore - bScore;
+    });
+
+    for (const sheetName of orderedSheets) {
+      const sheet = workbook.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true });
+      if (!rows || rows.length === 0) continue;
+
+      // Cari baris header yang punya kolom Tanggal dan Kegiatan
+      let headerIdx = -1;
+      let dateCol = -1;
+      let activityCol = -1;
+      let statusCol = -1;
+
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+
+        let foundDate = -1;
+        let foundAct = -1;
+        let foundStatus = -1;
+
+        row.forEach((cell, cIdx) => {
+          const txt = String(cell || '').trim().toLowerCase();
+          if (!txt) return;
+          if (foundDate === -1 && (txt === 'tanggal' || txt === 'tgl' || txt === 'date' || txt.includes('tanggal'))) {
+            foundDate = cIdx;
+          }
+          if (
+            foundAct === -1 &&
+            (txt === 'uraian kegiatan' || txt === 'kegiatan' || txt === 'aktivitas' || txt === 'activity' || txt === 'deskripsi' || txt.includes('uraian') || txt.includes('kegiatan'))
+          ) {
+            foundAct = cIdx;
+          }
+          if (foundStatus === -1 && (txt === 'keterangan' || txt === 'status' || txt === 'ket')) {
+            foundStatus = cIdx;
+          }
+        });
+
+        if (foundDate !== -1 && foundAct !== -1) {
+          headerIdx = r;
+          dateCol = foundDate;
+          activityCol = foundAct;
+          statusCol = foundStatus;
+          break;
+        }
+      }
+
+      if (headerIdx === -1) continue;
+
+      const byDateMap = new Map();
+
+      for (let r = headerIdx + 1; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+
+        const rawDate = row[dateCol];
+        const dateIso = parseFlexibleDateToIso(rawDate);
+        if (!dateIso) continue;
+
+        const rawActivity = String(row[activityCol] ?? '').trim();
+        const rawStatus = statusCol !== -1 ? String(row[statusCol] ?? '').trim().toLowerCase() : '';
+
+        let finalActivity = rawActivity;
+        let statusType = 'hadir';
+
+        if (rawStatus === 'izin') {
+          statusType = 'izin';
+          if (!finalActivity) {
+            finalActivity = 'Izin: karena ada keperluan mendesak';
+          } else if (!/^izin\s*:/i.test(finalActivity)) {
+            finalActivity = `Izin: karena ${finalActivity}`;
+          }
+        } else if (rawStatus === 'sakit') {
+          statusType = 'sakit';
+          if (!finalActivity) {
+            finalActivity = 'Sakit: karena kurang sehat dan istirahat';
+          } else if (!/^sakit\s*:/i.test(finalActivity)) {
+            finalActivity = `Sakit: karena ${finalActivity}`;
+          }
+        } else if (rawStatus === 'libur') {
+          statusType = 'libur';
+          if (!finalActivity) {
+            finalActivity = 'Libur: Hari libur';
+          } else if (!/^libur\s*:/i.test(finalActivity)) {
+            finalActivity = `Libur: ${finalActivity}`;
+          }
+        }
+
+        // Hanya mengisi yang ada isi kegiatannya di file tersebut (skip baris tanggal kosong)
+        if (!finalActivity) continue;
+
+        const dateDisplay = typeof rawDate === 'number' ? dateIso : String(rawDate).trim();
+        byDateMap.set(dateIso, {
+          dateIso,
+          dateDisplay,
+          activityText: finalActivity,
+          status: statusType
+        });
+      }
+
+      if (byDateMap.size > 0) {
+        return Array.from(byDateMap.values());
+      }
+    }
+
+    throw new Error('Tidak ditemukan data jurnal valid (pastikan ada kolom "Tanggal" dan "Uraian Kegiatan" / "Kegiatan").');
+  }
+
+  // ==========================================================
+  // Pagination Helpers (#pagination-internship)
+  // ==========================================================
+  function getCurrentPaginationPage() {
+    const activeLink = document.querySelector('#pagination-internship .page-item.active .page-link');
+    if (!activeLink) return null;
+    return activeLink.getAttribute('data-page') || activeLink.innerText.trim();
+  }
+
+  async function goToNextPaginationPage() {
+    const pagination = document.querySelector('#pagination-internship .pagination');
+    if (!pagination) return false;
+
+    // Cari tombol ">" yang tidak disabled
+    const pageLinks = Array.from(pagination.querySelectorAll('li.page-item:not(.disabled) a.page-link'));
+    let nextLink = pageLinks.find((a) => {
+      const txt = a.innerText.trim();
+      return txt === '>' || txt === '›' || txt === 'Next';
+    });
+
+    // Fallback: ambil li.page-item setelah li.page-item.active
+    if (!nextLink) {
+      const activeLi = pagination.querySelector('li.page-item.active');
+      if (activeLi && activeLi.nextElementSibling && !activeLi.nextElementSibling.classList.contains('disabled')) {
+        nextLink = activeLi.nextElementSibling.querySelector('a.page-link');
+      }
+    }
+
+    if (!nextLink) return false;
+
+    const prevPage = getCurrentPaginationPage();
+    const prevTableSig = document.querySelector('#internship-table tbody')?.innerText?.slice(0, 120) || '';
+
+    nextLink.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    nextLink.click();
+
+    // Tunggu halaman baru selesai dimuat
+    const start = Date.now();
+    while (Date.now() - start < 10000) {
+      await sleep(250);
+      const currPage = getCurrentPaginationPage();
+      const currTableSig = document.querySelector('#internship-table tbody')?.innerText?.slice(0, 120) || '';
+      if ((currPage && currPage !== prevPage) || (currTableSig && currTableSig !== prevTableSig)) {
+        await sleep(600);
+        return true;
+      }
+    }
+
+    return false;
+  }
 
   // Inisialisasi Extension UI
   function init() {
@@ -551,6 +834,15 @@
           </svg>
           Semua Hari
         </button>
+        <button type="button" class="kaf-tab-btn" id="tab-btn-import">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <path d="M12 18v-6"></path>
+            <path d="M9 15l3-3 3 3"></path>
+          </svg>
+          Import Excel
+        </button>
       </div>
 
       <div class="kaf-body">
@@ -775,6 +1067,53 @@
           </div>
         </div>
 
+        <!-- TAB 5: IMPORT EXCEL / CSV + AUTO PAGINATION -->
+        <div id="kaf-view-import" style="display: none; flex-direction: column; gap: 12px;">
+          <div class="kaf-group">
+            <label class="kaf-label">
+              <span>Upload File Excel / CSV Jurnal:</span>
+              <span id="kaf-import-file-badge" class="kaf-hint">Belum ada file</span>
+            </label>
+            <div class="kaf-file-dropzone" id="kaf-excel-dropzone">
+              <input type="file" id="kaf-excel-file" accept=".xlsx,.xls,.csv">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <div class="kaf-file-title">Klik atau seret file .xlsx / .xls / .csv ke sini</div>
+              <div class="kaf-file-sub">Otomatis baca berbagai format tanggal &amp; lewati baris kosong</div>
+            </div>
+          </div>
+
+          <div class="kaf-group">
+            <label class="kaf-checkbox-row">
+              <input type="checkbox" id="kaf-import-autopage" checked>
+              <span>Otomatis klik halaman selanjutnya (&gt;) di pagination sampai semua data di file terisi</span>
+            </label>
+          </div>
+
+          <div class="kaf-group" id="kaf-import-preview-container" style="display: none;">
+            <label class="kaf-label">
+              <span>Data Siap Diisi (Hanya Tanggal yang Ada Kegiatan di File):</span>
+              <span id="kaf-import-count" class="kaf-hint">0 hari</span>
+            </label>
+            <div class="kaf-preview-box" id="kaf-import-preview-list"></div>
+          </div>
+
+          <div class="kaf-actions" style="margin-top: 4px;">
+            <button type="button" class="kaf-btn kaf-btn-primary" id="kaf-submit-import-btn" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              <span id="kaf-import-btn-label">Mulai Isi dari File Excel</span>
+            </button>
+            <button type="button" class="kaf-btn kaf-btn-danger" id="kaf-stop-import-btn" style="display: none;">
+              Hentikan
+            </button>
+          </div>
+        </div>
+
         <!-- PENGATURAN UMUM & EKSEKUSI -->
         <div class="kaf-group">
           <label class="kaf-label" for="kaf-delay">
@@ -861,11 +1200,13 @@
     const tabBtnSame = document.getElementById('tab-btn-same');
     const tabBtnLeave = document.getElementById('tab-btn-leave');
     const tabBtnBatch = document.getElementById('tab-btn-batch');
+    const tabBtnImport = document.getElementById('tab-btn-import');
 
     const viewAi = document.getElementById('kaf-view-ai');
     const viewSame = document.getElementById('kaf-view-same');
     const viewLeave = document.getElementById('kaf-view-leave');
     const viewBatch = document.getElementById('kaf-view-batch');
+    const viewImport = document.getElementById('kaf-view-import');
 
     const mainActionBox = document.getElementById('kaf-main-action-box');
     const startLabel = document.getElementById('kaf-start-label');
@@ -875,11 +1216,13 @@
       tabBtnSame.classList.remove('active');
       tabBtnLeave.classList.remove('active');
       tabBtnBatch.classList.remove('active');
+      tabBtnImport.classList.remove('active');
 
       viewAi.style.display = 'none';
       viewSame.style.display = 'none';
       viewLeave.style.display = 'none';
       viewBatch.style.display = 'none';
+      viewImport.style.display = 'none';
 
       mainActionBox.style.display = 'flex';
     }
@@ -913,6 +1256,76 @@
       viewBatch.style.display = 'flex';
       startLabel.textContent = 'Mulai Isi Semua Tanggal Kosong';
     });
+
+    tabBtnImport.addEventListener('click', () => {
+      resetTabs();
+      tabBtnImport.classList.add('active');
+      viewImport.style.display = 'flex';
+      mainActionBox.style.display = 'none'; // Tab ini punya tombol aksi sendiri
+    });
+
+    // Event Listeners Tab 5 (Import Excel / CSV)
+    const excelFileInput = document.getElementById('kaf-excel-file');
+    const excelDropzone = document.getElementById('kaf-excel-dropzone');
+    const importFileBadge = document.getElementById('kaf-import-file-badge');
+    const submitImportBtn = document.getElementById('kaf-submit-import-btn');
+    const stopImportBtn = document.getElementById('kaf-stop-import-btn');
+
+    async function handleImportedFile(file) {
+      if (!file) return;
+      importFileBadge.textContent = `Membaca ${file.name}...`;
+      try {
+        const items = await parseSpreadsheetFile(file);
+        currentImportedPlan = items;
+        importFileBadge.textContent = `${file.name} (${items.length} tanggal)`;
+        renderImportPreviewList(items);
+        submitImportBtn.disabled = items.length === 0;
+        appendLog(`📊 File "${file.name}" berhasil dibaca: ${items.length} tanggal siap diisi.`);
+      } catch (err) {
+        currentImportedPlan = [];
+        importFileBadge.textContent = 'Gagal membaca file';
+        submitImportBtn.disabled = true;
+        document.getElementById('kaf-import-preview-container').style.display = 'none';
+        alert(`Gagal memproses file: ${err.message}`);
+        appendLog(`❌ Gagal membaca file: ${err.message}`);
+      }
+    }
+
+    if (excelFileInput) {
+      excelFileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        handleImportedFile(file);
+      });
+    }
+
+    if (excelDropzone) {
+      excelDropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        excelDropzone.classList.add('dragover');
+      });
+      excelDropzone.addEventListener('dragleave', () => {
+        excelDropzone.classList.remove('dragover');
+      });
+      excelDropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        excelDropzone.classList.remove('dragover');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        handleImportedFile(file);
+      });
+    }
+
+    if (submitImportBtn) {
+      submitImportBtn.addEventListener('click', () => {
+        startImportAutoFill();
+      });
+    }
+
+    if (stopImportBtn) {
+      stopImportBtn.addEventListener('click', () => {
+        cancelRequested = true;
+        appendLog('Permintaan penghentian diterima. Menunggu proses aktif selesai...');
+      });
+    }
 
     // Topic Chips di Tab 1 (AI)
     const topicInput = document.getElementById('kaf-topic-input');
@@ -1856,6 +2269,193 @@ Aturan:
     stopBtn.style.display = 'none';
     progressStatus.textContent = cancelRequested ? 'Dihentikan' : 'Selesai!';
     appendLog(`🏁 Selesai! Berhasil memproses ${completed} dari ${total} hari.`);
+    populateDateRangeSelectors();
+    populateSameDateSelector();
+    populateLeaveDateSelector();
+  }
+
+  // Render preview daftar kegiatan dari file Excel / CSV
+  function renderImportPreviewList(items) {
+    const container = document.getElementById('kaf-import-preview-container');
+    const list = document.getElementById('kaf-import-preview-list');
+    const countLabel = document.getElementById('kaf-import-count');
+    if (!container || !list || !countLabel) return;
+
+    list.innerHTML = '';
+    countLabel.textContent = `${items.length} hari siap diisi`;
+    container.style.display = items.length > 0 ? 'flex' : 'none';
+
+    items.forEach((item, index) => {
+      const card = document.createElement('div');
+      card.className = 'kaf-preview-item';
+
+      const header = document.createElement('div');
+      header.className = 'kaf-preview-header';
+
+      const dateEl = document.createElement('div');
+      dateEl.className = 'kaf-preview-date';
+      dateEl.textContent = `📅 ${item.dateIso}${item.status !== 'hadir' ? ` [${item.status.toUpperCase()}]` : ''}`;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'kaf-mini-pill';
+      removeBtn.textContent = 'Hapus';
+      removeBtn.title = 'Kecualikan tanggal ini';
+      removeBtn.addEventListener('click', () => {
+        currentImportedPlan.splice(index, 1);
+        renderImportPreviewList(currentImportedPlan);
+        const submitBtn = document.getElementById('kaf-submit-import-btn');
+        if (submitBtn) submitBtn.disabled = currentImportedPlan.length === 0;
+      });
+
+      header.appendChild(dateEl);
+      header.appendChild(removeBtn);
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'kaf-input';
+      input.style.fontSize = '12px';
+      input.style.padding = '6px 10px';
+      input.value = item.activityText;
+      input.addEventListener('input', () => {
+        currentImportedPlan[index].activityText = input.value;
+      });
+
+      card.appendChild(header);
+      card.appendChild(input);
+      list.appendChild(card);
+    });
+  }
+
+  // Auto-Fill dari File Excel / CSV + Auto-Pagination
+  async function startImportAutoFill() {
+    if (isRunning) return;
+    if (!currentImportedPlan || currentImportedPlan.length === 0) {
+      alert('Silakan upload file Excel/CSV yang valid terlebih dahulu!');
+      return;
+    }
+
+    isRunning = true;
+    cancelRequested = false;
+
+    const submitBtn = document.getElementById('kaf-submit-import-btn');
+    const stopBtn = document.getElementById('kaf-stop-import-btn');
+    const progressBox = document.getElementById('kaf-progress-container');
+    const progressBar = document.getElementById('kaf-progress-bar');
+    const progressStatus = document.getElementById('kaf-progress-status');
+    const progressPercent = document.getElementById('kaf-progress-percent');
+    const autoPaginate = document.getElementById('kaf-import-autopage')?.checked ?? true;
+
+    submitBtn.disabled = true;
+    stopBtn.style.display = 'inline-flex';
+    progressBox.style.display = 'flex';
+    progressBar.style.width = '0%';
+    progressPercent.textContent = '0%';
+
+    const delaySec = parseFloat(document.getElementById('kaf-delay')?.value || '2.5') * 1000;
+    const remainingMap = new Map();
+    currentImportedPlan.forEach((item) => {
+      if (item.dateIso && item.activityText && item.activityText.trim()) {
+        remainingMap.set(item.dateIso, item.activityText.trim());
+      }
+    });
+
+    const totalTarget = remainingMap.size;
+    let completed = 0;
+    let pageHops = 0;
+    const maxPageHops = 30;
+
+    appendLog(`🚀 Memulai pengisian ${totalTarget} tanggal dari file Excel (Auto-Pagination: ${autoPaginate ? 'ON' : 'OFF'})...`);
+
+    while (remainingMap.size > 0 && !cancelRequested && pageHops < maxPageHops) {
+      const currentPage = getCurrentPaginationPage() || '1';
+      const unfilledRows = getUnfilledRows();
+
+      // Filter baris kosong di halaman aktif yang tanggalnya ada di file Excel
+      const matchedRows = [];
+      for (const row of unfilledRows) {
+        const rowIso = parseFlexibleDateToIso(row.dateIso) || parseFlexibleDateToIso(row.dateFormatted);
+        if (rowIso && remainingMap.has(rowIso)) {
+          matchedRows.push({ row, rowIso, activityText: remainingMap.get(rowIso) });
+        }
+      }
+
+      appendLog(`📄 Halaman ${currentPage}: ditemukan ${matchedRows.length} tanggal cocok yang belum diisi.`);
+
+      for (let i = 0; i < matchedRows.length; i++) {
+        if (cancelRequested) {
+          appendLog('🛑 Pengisian dihentikan oleh pengguna.');
+          break;
+        }
+
+        const match = matchedRows[i];
+        progressStatus.textContent = `Hal ${currentPage} (${completed + 1}/${totalTarget}): ${match.row.dateFormatted}...`;
+        appendLog(`[${completed + 1}/${totalTarget}] ${match.rowIso} -> "${match.activityText.slice(0, 42)}..."`);
+
+        let targetLink = match.row.element;
+        if (!document.body.contains(targetLink)) {
+          const freshRows = getUnfilledRows();
+          for (const fr of freshRows) {
+            const frIso = parseFlexibleDateToIso(fr.dateIso) || parseFlexibleDateToIso(fr.dateFormatted);
+            if (frIso === match.rowIso) {
+              targetLink = fr.element;
+              break;
+            }
+          }
+        }
+
+        if (!targetLink || !document.body.contains(targetLink)) {
+          appendLog(`⚠️ Baris ${match.rowIso} sudah tidak ditemukan di halaman.`);
+          continue;
+        }
+
+        const success = await fillSingleJournal(targetLink, match.activityText);
+        if (success) {
+          completed++;
+          remainingMap.delete(match.rowIso);
+        } else {
+          appendLog(`⚠️ Gagal mengisi ${match.rowIso}`);
+        }
+
+        const pct = Math.round((completed / totalTarget) * 100);
+        progressBar.style.width = `${pct}%`;
+        progressPercent.textContent = `${pct}%`;
+        updateStats();
+
+        if (!cancelRequested && (i < matchedRows.length - 1 || remainingMap.size > 0)) {
+          appendLog(`⏳ Menunggu jeda ${delaySec / 1000} detik...`);
+          await sleep(delaySec);
+        }
+      }
+
+      if (cancelRequested || remainingMap.size === 0) break;
+
+      if (autoPaginate) {
+        appendLog(`➡️ Masih ada ${remainingMap.size} tanggal tersisa. Pindah ke halaman berikutnya...`);
+        progressStatus.textContent = 'Pindah ke halaman berikutnya...';
+        const moved = await goToNextPaginationPage();
+        if (!moved) {
+          appendLog('ℹ️ Sudah mencapai halaman terakhir pagination.');
+          break;
+        }
+        pageHops++;
+        updateStats();
+      } else {
+        break;
+      }
+    }
+
+    isRunning = false;
+    submitBtn.disabled = false;
+    stopBtn.style.display = 'none';
+    progressStatus.textContent = cancelRequested ? 'Dihentikan' : 'Selesai!';
+
+    if (remainingMap.size === 0) {
+      appendLog(`🏁 Selesai! Semua ${completed} tanggal dari file Excel berhasil diproses.`);
+    } else {
+      appendLog(`🏁 Selesai! Terisi ${completed}/${totalTarget}. (${remainingMap.size} tanggal tidak ditemukan di halaman kosong / sudah terisi sebelumnya).`);
+    }
+
     populateDateRangeSelectors();
     populateSameDateSelector();
     populateLeaveDateSelector();

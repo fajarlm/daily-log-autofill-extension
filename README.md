@@ -4,9 +4,19 @@ Ekstensi browser Chrome untuk membantu mengisi jurnal harian kegiatan PKL/Magang
 
 ---
 
-## 🚀 Fitur Utama Terbaru (v1.3.2)
+## 🚀 Fitur Utama Terbaru (v1.4.0)
 
-### 1. 🔁 Tab Baru: "Kegiatan Sama" (Isi Jurnal yang Sama untuk Beberapa Hari)
+### 0. 📊 Tab Baru: "Import Excel" (`.xlsx` / `.xls` / `.csv` + Auto-Pagination)
+- **Upload File Excel / CSV Langsung**:
+  - Mendukung file `.xlsx`, `.xls`, maupun `.csv` (termasuk format template yang memiliki sheet `Identitas`, `Jurnal Kegiatan`, `Rekap Kehadiran`, dan baris contoh).
+  - Membaca berbagai format tanggal secara otomatis (`YYYY-MM-DD`, `DD/MM/YYYY`, `DD-MM-YYYY`, `13 Juli 2026`, `Senin, 13 Juli 2026`, `13-Jul-26`, hingga Excel serial date).
+- **Hanya Mengisi Tanggal yang Ada Kegiatannya**:
+  - Baris yang tanggalnya ada tetapi kolom kegiatan kosong otomatis dilewati.
+  - Kolom `Keterangan` berstatus `Izin`, `Sakit`, atau `Libur` otomatis diformat (`Izin: karena ...`, `Sakit: karena ...`).
+- **Auto-Pagination (`#pagination-internship`)**:
+  - Jika data di file Excel tersebar di beberapa halaman (misalnya halaman 1, 2, 3), ekstensi otomatis mengklik tombol halaman selanjutnya (`>`) dan melanjutkan pengisian hingga semua tanggal pada file selesai diproses.
+
+### 1. 🔁 Tab "Kegiatan Sama" (Isi Jurnal yang Sama untuk Beberapa Hari)
 - **Teks Sama untuk Seluruh Rentang**:
   - Pilih **Dari Tanggal** s/d **Sampai Tanggal** (misal: 3 hari atau 5 hari berturut-turut).
   - Ketik kegiatan apa saja (misal: *"Melakukan eksplorasi tema, widget, dan plugin WordPress"*).

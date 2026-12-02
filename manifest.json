@@ -29,6 +29,7 @@
         "https://app.kejar.id/*"
       ],
       "js": [
+        "lib/xlsx.mini.min.js",
         "content.js"
       ],
       "css": [
